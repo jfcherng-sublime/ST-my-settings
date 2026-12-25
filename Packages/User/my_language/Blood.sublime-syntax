@@ -1,0 +1,368 @@
+%YAML 1.2
+---
+# Syntax definition for the Blood programming language.
+# @see https://github.com/anomalyco/blood
+# Written against https://www.sublimetext.com/docs/syntax.html
+#
+# Blood has `//` line comments and `///` doc comments (no `/* */` block
+# comments). Strings interpolate with `$name` and `${expr}`; `$$` is a literal
+# dollar. Raw strings (`r"..."`, `r#"..."#`), block strings (`"""..."""`),
+# byte strings (`b"..."`) and C strings (`c"..."`) are distinct literals.
+name: Blood
+file_extensions:
+  - blood
+first_line_match: '^#![^\n]*\bblood\b'
+scope: source.blood
+version: 2
+
+variables:
+  ident: '[A-Za-z_][A-Za-z0-9_]*'
+  rident: 'r#[A-Za-z_][A-Za-z0-9_]*'
+  word: '(?:{{ident}}|{{rident}})'
+  path: '{{word}}(?:\.{{word}})*'
+  # Start/end guards for fixed words: not in the middle of an identifier or a
+  # raw identifier, and not the member side of a `.member` access.
+  kw_lb: '(?<![A-Za-z0-9_.$@#])'
+  kw_la: '(?![A-Za-z0-9_])'
+  int_suffix: '(?:u8|u16|u32|u64|i8|i16|i32|i64)'
+  float_suffix: '(?:f32|f64)'
+  # Escape alphabet shared by strings, block strings and char literals.
+  escape: '\\(?:["''\\nrt0]|x[0-9a-fA-F]{2}|u\{\+?[0-9a-fA-F]+\})'
+  # `b"..."` only allows byte-width escapes.
+  bytes_escape: '\\(?:x[0-9a-fA-F]{2}|["''\\nrt0])'
+
+contexts:
+  prototype:
+    - include: comments
+
+  comments:
+    # `///` (and `////...`) is a doc comment; `//` is a line comment.
+    - match: '(///).*$'
+      scope: comment.line.documentation.blood
+      captures:
+        1: punctuation.definition.comment.documentation.blood
+    - match: '(//).*$'
+      scope: comment.line.double-slash.blood
+      captures:
+        1: punctuation.definition.comment.blood
+
+  main:
+    - match: '^#!.*$'
+      scope: comment.line.shebang.blood
+    # Blood refuses `/* */`; mark it invalid rather than letting it read as a comment.
+    - match: '/\*'
+      scope: invalid.illegal.comment.blood
+      push:
+        - meta_scope: invalid.illegal.comment.blood
+        - match: '\*/'
+          pop: true
+    - include: declarations
+    - include: attributes
+    - include: literals
+    - include: keywords
+    - include: identifiers
+    - include: punctuation
+
+  # -------------------------------------------------------------------------
+  # Declarations
+  # -------------------------------------------------------------------------
+
+  declarations:
+    - match: '{{kw_lb}}(fn)([ \t]+)({{path}})'
+      captures:
+        1: storage.type.blood
+        3: entity.name.function.blood
+    - match: '{{kw_lb}}(struct|enum|trait|service|layer|bundle|type)([ \t]+)({{path}})'
+      captures:
+        1: storage.type.blood
+        3: entity.name.type.blood
+    - match: '{{kw_lb}}(namespace)([ \t]+)({{path}})'
+      captures:
+        1: storage.type.blood
+        3: entity.name.namespace.blood
+    - match: '{{kw_lb}}(const)([ \t]+)({{path}})'
+      captures:
+        1: storage.type.blood
+        3: variable.other.constant.blood
+
+  # -------------------------------------------------------------------------
+  # Attributes and pins: `@derive(Copy, Eq)`, `@std.Json`, `name@#1a2b`
+  # -------------------------------------------------------------------------
+
+  attributes:
+    - match: '@#[0-9a-fA-F]+'
+      scope: constant.other.pin.blood
+    - match: '(@)({{ident}}(?:\.{{ident}})*)'
+      captures:
+        1: punctuation.definition.annotation.blood
+        2: entity.name.attribute.blood
+
+  # -------------------------------------------------------------------------
+  # Literals
+  # -------------------------------------------------------------------------
+
+  literals:
+    - include: raw-string
+    - include: block-string
+    - include: bytes-string
+    - include: c-string
+    - include: double-string
+    - include: char-literal
+    - include: numbers
+    - include: holes
+
+  raw-string:
+    # `r"..."`, `r#"..."#`: verbatim, no escapes or interpolation.
+    - match: '(?<![A-Za-z0-9_#])(r)(#*)(")'
+      captures:
+        1: storage.type.string.blood
+        3: punctuation.definition.string.begin.blood
+      push: string-raw-content
+
+  string-raw-content:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.double.raw.blood
+    - match: '"\2'
+      scope: punctuation.definition.string.end.blood
+      pop: true
+
+  block-string:
+    # A block string opens on a line of its own (after its tag, if any).
+    - match: '"""(?=[ \t\r]*$)'
+      scope: punctuation.definition.string.begin.blood
+      push: string-block-content
+
+  string-block-content:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.triple.blood
+    - match: '^([ \t]*)(""")'
+      captures:
+        2: punctuation.definition.string.end.blood
+      pop: true
+    - include: string-interpolations
+
+  bytes-string:
+    - match: '(?<![A-Za-z0-9_#])(b)(")'
+      captures:
+        1: storage.type.string.blood
+        2: punctuation.definition.string.begin.blood
+      push: string-bytes-content
+
+  string-bytes-content:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.double.bytes.blood
+    - match: '"'
+      scope: punctuation.definition.string.end.blood
+      pop: true
+    - match: '{{bytes_escape}}'
+      scope: constant.character.escape.blood
+    - match: '\\[^\n]'
+      scope: invalid.illegal.escape.blood
+
+  c-string:
+    - match: '(?<![A-Za-z0-9_#])(c)(")'
+      captures:
+        1: storage.type.string.blood
+        2: punctuation.definition.string.begin.blood
+      push: string-c-content
+
+  string-c-content:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.double.c.blood
+    - match: '"'
+      scope: punctuation.definition.string.end.blood
+      pop: true
+    - match: '{{escape}}'
+      scope: constant.character.escape.blood
+    - match: '\\[^\n]'
+      scope: invalid.illegal.escape.blood
+
+  double-string:
+    - match: '"'
+      scope: punctuation.definition.string.begin.blood
+      push: string-double-content
+
+  string-double-content:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.double.blood
+    - match: '"'
+      scope: punctuation.definition.string.end.blood
+      pop: true
+    - include: string-interpolations
+
+  string-interpolations:
+    - match: '{{escape}}'
+      scope: constant.character.escape.blood
+    - match: '\\[^\n]'
+      scope: invalid.illegal.escape.blood
+    - match: '\$\$'
+      scope: constant.character.escape.blood
+    - match: '\$\{'
+      scope: punctuation.section.embedded.begin.blood
+      push: interpolation-expr
+    - match: '\$[A-Za-z_][A-Za-z0-9_]*'
+      scope: variable.interpolation.blood
+
+  interpolation-expr:
+    - meta_include_prototype: false
+    - meta_scope: meta.interpolation.blood
+    - match: '\}'
+      scope: punctuation.section.embedded.end.blood
+      pop: true
+    - include: main
+
+  char-literal:
+    - match: '\x27(?:(\\(?:["\x27\\nrt0]|x[0-9a-fA-F]{2}|u\{\+?[0-9a-fA-F]+\}))|[^\x27\\\n\r])\x27'
+      scope: string.quoted.single.blood
+      captures:
+        1: constant.character.escape.blood
+
+  numbers:
+    # Hex, octal and binary integers with an optional integer suffix.
+    - match: '\b0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?({{int_suffix}})?(?![A-Za-z0-9_])'
+      scope: constant.numeric.integer.hexadecimal.blood
+      captures:
+        1: storage.type.numeric.blood
+    - match: '\b0[oO][0-7](?:[0-7_]*[0-7])?({{int_suffix}})?(?![A-Za-z0-9_])'
+      scope: constant.numeric.integer.octal.blood
+      captures:
+        1: storage.type.numeric.blood
+    - match: '\b0[bB][01](?:[01_]*[01])?({{int_suffix}})?(?![A-Za-z0-9_])'
+      scope: constant.numeric.integer.binary.blood
+      captures:
+        1: storage.type.numeric.blood
+    # Floats: fraction, exponent, or an integer with an f32/f64 suffix.
+    - match: '\b[0-9](?:[0-9_]*[0-9])?\.[0-9](?:[0-9_]*[0-9])?(?:[eE][+-]?[0-9](?:[0-9_]*[0-9])?)?_?({{float_suffix}})?(?![A-Za-z0-9_])'
+      scope: constant.numeric.float.blood
+      captures:
+        1: storage.type.numeric.blood
+    - match: '\b[0-9](?:[0-9_]*[0-9])?[eE][+-]?[0-9](?:[0-9_]*[0-9])?_?({{float_suffix}})?(?![A-Za-z0-9_])'
+      scope: constant.numeric.float.blood
+      captures:
+        1: storage.type.numeric.blood
+    - match: '\b[0-9](?:[0-9_]*[0-9])?_?({{float_suffix}})(?![A-Za-z0-9_])'
+      scope: constant.numeric.float.blood
+      captures:
+        1: storage.type.numeric.blood
+    - match: '\b[0-9](?:[0-9_]*[0-9])?({{int_suffix}})?(?![A-Za-z0-9_])'
+      scope: constant.numeric.integer.decimal.blood
+      captures:
+        1: storage.type.numeric.blood
+
+  holes:
+    # Quote splices and typed holes: `${expr}`, `$(expr)`, `$name`.
+    - match: '\$\{'
+      scope: punctuation.section.embedded.begin.blood
+      push: interpolation-expr
+    - match: '\$\('
+      scope: punctuation.section.embedded.begin.blood
+      push:
+        - meta_include_prototype: false
+        - meta_scope: meta.interpolation.blood
+        - match: '\)'
+          scope: punctuation.section.embedded.end.blood
+          pop: true
+        - include: main
+    - match: '\$[A-Za-z_][A-Za-z0-9_]*'
+      scope: variable.interpolation.blood
+
+  # -------------------------------------------------------------------------
+  # Keywords and built-in types
+  # -------------------------------------------------------------------------
+
+  keywords:
+    # Contextual concurrency expression heads (keywords only in head position).
+    - match: '{{kw_lb}}(scope){{kw_la}}(?=\s*(?:\{|\(\s*max_concurrency\s*=))'
+      scope: keyword.control.blood
+    - match: '{{kw_lb}}(with_timeout){{kw_la}}(?=\s*\()'
+      scope: keyword.control.blood
+    - match: '{{kw_lb}}(fork|all|race_ok|race){{kw_la}}(?=\s*\{)'
+      scope: keyword.control.blood
+    - match: '{{kw_lb}}(quote){{kw_la}}(?=\s*\{)'
+      scope: keyword.other.blood
+    - match: '{{kw_lb}}(if|else|match|loop|while|for|in|continue|return|break|try|catch|defer|errdefer|provide){{kw_la}}'
+      scope: keyword.control.blood
+    - match: '{{kw_lb}}(let|const|requires|ensures|needs|fails|where|from|is|as|assert|fail|recur|region){{kw_la}}'
+      scope: keyword.other.blood
+    - match: '{{kw_lb}}(fn|struct|enum|trait|impl|service|layer|bundle|type|test|prop|namespace){{kw_la}}'
+      scope: storage.type.blood
+    - match: '{{kw_lb}}(pub|priv|mut|move|view|linear|shareable|extern|default|dyn){{kw_la}}'
+      scope: storage.modifier.blood
+    - match: '{{kw_lb}}(true|false){{kw_la}}'
+      scope: constant.language.blood
+    - match: '{{kw_lb}}(self|Self){{kw_la}}'
+      scope: variable.language.blood
+    - match: '{{kw_lb}}(_){{kw_la}}'
+      scope: variable.language.wildcard.blood
+    - match: '{{kw_lb}}(?:bool|str|u8|u16|u32|u64|i8|i16|i32|i64|f16|f32|f64){{kw_la}}'
+      scope: support.type.primitive.blood
+    - match: '{{kw_lb}}(simd|buf){{kw_la}}(?=\s*<)'
+      scope: support.type.primitive.blood
+
+  # -------------------------------------------------------------------------
+  # Identifiers, calls, variants, nominal types
+  # -------------------------------------------------------------------------
+
+  identifiers:
+    - match: '(?<![A-Za-z0-9_]){{rident}}'
+      scope: variable.other.blood
+    # Generic calls such as `f<u64>(x)` and `Vec.with_capacity<Thing>(8)`.
+    - match: '(?<![A-Za-z0-9_])([a-z_][A-Za-z0-9_]*)(?=<[A-Za-z0-9_.,?<>:\s]*>\s*\()'
+      scope: entity.name.function.blood
+    - match: '(?<![A-Za-z0-9_])([a-z_][A-Za-z0-9_]*)(?=\s*\()'
+      scope: entity.name.function.blood
+    - match: '(\.)([A-Z][A-Za-z0-9_]*)'
+      captures:
+        1: punctuation.accessor.dot.blood
+        2: variable.other.enummember.blood
+    - match: '\b[A-Z][A-Za-z0-9_]*\b'
+      scope: entity.name.type.blood
+
+  # -------------------------------------------------------------------------
+  # Punctuation, operators and bracket balancing
+  # -------------------------------------------------------------------------
+
+  punctuation:
+    - match: '\('
+      scope: punctuation.section.parens.begin.blood
+      push: paren-group
+    - match: '\)'
+      scope: invalid.illegal.stray-paren-end.blood
+    - match: '\['
+      scope: punctuation.section.brackets.begin.blood
+      push: brackets-group
+    - match: '\]'
+      scope: invalid.illegal.stray-bracket-end.blood
+    - match: '\{'
+      scope: punctuation.section.block.begin.blood
+      push: braces-group
+    - match: '\}'
+      scope: invalid.illegal.stray-brace-end.blood
+    - match: '->|=>|==|!=|<=|>=|<<=|>>=|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<|>>|&&|\|\||\?\?|\.\.\.|\.\.=|\.\.|[+\-*/%&|^!~=<>?-]'
+      scope: keyword.operator.blood
+    - match: '\.'
+      scope: punctuation.accessor.dot.blood
+    - match: ','
+      scope: punctuation.separator.comma.blood
+    - match: ';'
+      scope: punctuation.terminator.semicolon.blood
+    - match: ':'
+      scope: punctuation.separator.colon.blood
+
+  paren-group:
+    - match: '\)'
+      scope: punctuation.section.parens.end.blood
+      pop: true
+    - include: main
+
+  brackets-group:
+    - match: '\]'
+      scope: punctuation.section.brackets.end.blood
+      pop: true
+    - include: main
+
+  braces-group:
+    - match: '\}'
+      scope: punctuation.section.block.end.blood
+      pop: true
+    - include: main
